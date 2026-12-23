@@ -1,0 +1,31 @@
+#!/bin/sh
+# collectd exec plugin: report ONT optical readings from ontmon's status file.
+
+STATUS=/var/run/ontmon/status.json
+HOST=${COLLECTD_HOSTNAME:-$(cat /proc/sys/kernel/hostname)}
+INTERVAL=${COLLECTD_INTERVAL:-30}
+INTERVAL=${INTERVAL%%.*}
+
+put() {
+	[ -n "$2" ] && echo "PUTVAL \"$HOST/ontmon/$1\" interval=$INTERVAL N:$2"
+}
+
+while sleep "$INTERVAL"; do
+	[ -r "$STATUS" ] || continue
+	state='' updated='' poll='' rx='' tx='' temp='' bias='' volt=''
+	eval "$(jsonfilter -i "$STATUS" \
+		-e 'state=$.state' -e 'updated=$.updated' -e 'poll=$.interval' \
+		-e 'rx=$.optic.rx_power_dbm' -e 'tx=$.optic.tx_power_dbm' \
+		-e 'temp=$.optic.temperature_c' -e 'bias=$.optic.bias_ma' \
+		-e 'volt=$.optic.voltage_mv' 2>/dev/null)"
+	[ "$state" = "ok" ] || continue
+	if [ -z "$updated" ] || [ -z "$poll" ]; then
+		continue
+	fi
+	[ $(($(date +%s) - updated)) -le $((2 * poll + 5)) ] || continue
+	put gauge-rx_power "$rx"
+	put gauge-tx_power "$tx"
+	put temperature-ont "$temp"
+	put current-bias "$bias"
+	put voltage-supply "$volt"
+done

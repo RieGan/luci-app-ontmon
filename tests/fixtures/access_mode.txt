@@ -1,0 +1,4 @@
+display access mode
+access mode is gpon
+success!
+WAP>

@@ -1,0 +1,21 @@
+{
+	"luci-app-ontmon": {
+		"description": "Grant access to ONT optical monitor",
+		"read": {
+			"file": {
+				"/var/run/ontmon/status.json": [ "read" ],
+				"/var/run/ontmon/history.json": [ "read" ],
+				"/tmp/run/ontmon/status.json": [ "read" ],
+				"/tmp/run/ontmon/history.json": [ "read" ]
+			},
+			"ubus": {
+				"file": [ "read" ],
+				"service": [ "list" ]
+			},
+			"uci": [ "ontmon" ]
+		},
+		"write": {
+			"uci": [ "ontmon" ]
+		}
+	}
+}

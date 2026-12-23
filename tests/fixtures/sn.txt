@@ -1,0 +1,4 @@
+display sn
+sn = 485754430000ABCD
+success!
+WAP>

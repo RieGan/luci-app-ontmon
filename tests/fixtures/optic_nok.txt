@@ -1,0 +1,17 @@
+display optic
+LinkStatus  : nok  
+Voltage      : 3307 (mV)
+Bias         : -- (mA)
+Temperature  : 61 (C)
+RxPower      : -- (dBm)
+TxPower      : -- (dBm)
+RfRxPower    : -- (dBm)
+RfOutputPower: -- (dBmV)
+VendorName   : HUAWEI          
+VendorSN     : 0000U0000000T   
+VendorRev    : 
+VendorPN     : HW-BOB-0007     
+DateCode     : 161031
+
+success!
+WAP>

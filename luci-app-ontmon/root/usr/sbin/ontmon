@@ -1,0 +1,343 @@
+#!/usr/bin/lua
+-- ontmon: keep one telnet session to a Huawei ONT and poll `display optic`.
+-- Writes /var/run/ontmon/status.json and history.json; alerts via syslog.
+
+package.path = "/usr/lib/lua/?.lua;" .. package.path
+
+local nixio = require "nixio"
+local telnet = require "ontmon.telnet"
+local parse = require "ontmon.parse"
+local json = require "ontmon.json"
+local alarm = require "ontmon.alarm"
+local history = require "ontmon.history"
+
+local RUNDIR = "/var/run/ontmon"
+local STATUS = RUNDIR .. "/status.json"
+local HISTORY = RUNDIR .. "/history.json"
+
+local EAGAIN = nixio.const.EAGAIN
+local EINPROGRESS = nixio.const.EINPROGRESS
+local POLLIN = nixio.poll_flags("in")
+local POLLOUT = nixio.poll_flags("out")
+
+local AUTH_RETRY = 600
+local BACKOFF_MIN, BACKOFF_MAX = 10, 300
+
+-- ---------------------------------------------------------------- config
+
+local conf_path
+do
+	local i = 1
+	while arg[i] do
+		if arg[i] == "-c" then
+			conf_path = arg[i + 1]
+			i = i + 1
+		end
+		i = i + 1
+	end
+end
+
+local function read_file(path)
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local d = f:read("*a")
+	f:close()
+	return d
+end
+
+local cfg = parse.conf(conf_path and read_file(conf_path) or "")
+
+nixio.openlog("ontmon")
+local function log(prio, msg)
+	nixio.syslog(prio, msg)
+end
+
+-- ---------------------------------------------------------------- output
+
+local function write_atomic(path, data)
+	local tmp = path .. ".tmp"
+	local f, err = io.open(tmp, "w")
+	if not f then
+		log("err", "cannot write " .. tmp .. ": " .. tostring(err))
+		return
+	end
+	f:write(data)
+	f:close()
+	os.rename(tmp, path)
+end
+
+local status = {
+	version = 1,
+	state = "connecting",
+	error = json.null,
+	updated = json.null,
+	checked = json.null,
+	interval = cfg.interval,
+	rx_warn = cfg.rx_warn,
+	host = cfg.host,
+	connected_since = json.null,
+	device = json.null,
+	optic = json.null,
+	alarms = { rx_low = false, link_down = false },
+}
+
+local max_points = math.min(4320, math.ceil(cfg.history_hours * 3600 / cfg.interval))
+local hist = history.new(max_points, cfg.history_hours * 3600)
+do
+	local ok, jsonc = pcall(require, "luci.jsonc")
+	local raw = read_file(HISTORY)
+	if ok and raw then
+		local doc = jsonc.parse(raw)
+		if type(doc) == "table" then hist:load(doc.points) end
+	end
+end
+
+local alarms = alarm.new(cfg.rx_warn)
+
+local function write_status()
+	write_atomic(STATUS, json.encode(status) .. "\n")
+end
+
+local function write_history()
+	write_atomic(HISTORY, json.encode({ version = 1, interval = cfg.interval, points = hist:points() }) .. "\n")
+end
+
+local function set_state(state, err)
+	status.state = state
+	status.error = err or json.null
+	write_status()
+end
+
+-- ---------------------------------------------------------------- session
+
+local Session = {}
+Session.__index = Session
+
+local function connect(host, port)
+	local sock, err, msg = nixio.socket("inet", "stream")
+	if not sock then return nil, "connect: " .. tostring(msg or err) end
+	sock:setblocking(false)
+	local ok, code, cmsg = sock:connect(host, port)
+	if not ok then
+		if code ~= EINPROGRESS then
+			sock:close()
+			return nil, "connect: " .. tostring(cmsg or code)
+		end
+		local n = nixio.poll({ { fd = sock, events = POLLOUT } }, 10000)
+		if not n or n == 0 then
+			sock:close()
+			return nil, "connect: timed out"
+		end
+		local soerr = sock:getopt("socket", "error")
+		if soerr ~= 0 then
+			sock:close()
+			return nil, "connect: " .. (soerr and nixio.strerror and nixio.strerror(soerr) or tostring(soerr))
+		end
+	end
+	return setmetatable({ sock = sock, filter = telnet.new_filter(), buf = "" }, Session)
+end
+
+function Session:send_raw(data)
+	local sock, off = self.sock, 1
+	while off <= #data do
+		local n, code = sock:send(data:sub(off))
+		if n then
+			off = off + n
+		elseif code == EAGAIN then
+			if not nixio.poll({ { fd = sock, events = POLLOUT } }, 10000) then
+				return nil, "send timeout"
+			end
+		else
+			return nil, "send: " .. tostring(code)
+		end
+	end
+	return true
+end
+
+function Session:send_line(s)
+	return self:send_raw(s .. "\r\n")
+end
+
+function Session:read_until(patterns, timeout_s)
+	local start = os.time()
+	local sock = self.sock
+	while true do
+		for i, pat in ipairs(patterns) do
+			if self.buf:find(pat) then
+				local b = self.buf
+				self.buf = ""
+				return i, b
+			end
+		end
+		local remaining = timeout_s - (os.time() - start)
+		if remaining <= 0 then return nil, "timeout" end
+		local n = nixio.poll({ { fd = sock, events = POLLIN } }, remaining * 1000)
+		if n and n > 0 then
+			local data, code = sock:recv(4096)
+			if data == "" then
+				return nil, "connection closed"
+			elseif data then
+				local text, reply = self.filter:feed(data)
+				if reply ~= "" then
+					local ok, err = self:send_raw(reply)
+					if not ok then return nil, err end
+				end
+				self.buf = self.buf .. text
+			elseif code ~= EAGAIN then
+				return nil, "recv: " .. tostring(code)
+			end
+		elseif n == nil then
+			return nil, "poll failed"
+		end
+	end
+end
+
+function Session:cmd(c)
+	local ok, err = self:send_line(c)
+	if not ok then return nil, err end
+	local idx, buf = self:read_until({ "WAP>%s*$" }, 15)
+	if not idx then return nil, buf end
+	return buf
+end
+
+function Session:close()
+	if self.sock then
+		self.sock:close()
+		self.sock = nil
+	end
+end
+
+-- Returns session or nil, kind ("auth"|"io"), message
+local function login()
+	local s, err = connect(cfg.host, cfg.port)
+	if not s then return nil, "io", err end
+	local idx, e = s:read_until({ "[Ll]ogin:%s*$" }, 10)
+	if not idx and e == "timeout" then
+		-- Some firmwares wait for a keypress after negotiation
+		local ok, serr = s:send_line("")
+		if not ok then s:close() return nil, "io", serr end
+		idx, e = s:read_until({ "[Ll]ogin:%s*$" }, 10)
+	end
+	if not idx then s:close() return nil, "io", "login prompt: " .. e end
+	local ok, serr = s:send_line(cfg.username)
+	if not ok then s:close() return nil, "io", serr end
+	idx, e = s:read_until({ "[Pp]assword:%s*$" }, 10)
+	if not idx then s:close() return nil, "io", "password prompt: " .. e end
+	ok, serr = s:send_line(cfg.password)
+	if not ok then s:close() return nil, "io", serr end
+	idx, e = s:read_until({ "WAP>%s*$", "[Ll]ogin:%s*$", "[Ll]ock", "[Ii]nvalid", "[Ff]ail" }, 15)
+	if idx == 1 then return s end
+	if not idx and e ~= "timeout" then s:close() return nil, "io", e end
+	s:close()
+	return nil, "auth", "login failed"
+end
+
+local function query_device(s)
+	local dev = {}
+	local out, err = s:cmd("display version")
+	if not out then return nil, err end
+	local v = parse.version(out)
+	dev.hardware, dev.software = v.hardware, v.software
+	out, err = s:cmd("display sn")
+	if not out then return nil, err end
+	dev.sn = parse.sn(out)
+	out, err = s:cmd("display access mode")
+	if not out then return nil, err end
+	dev.access_mode = parse.access_mode(out)
+	return dev
+end
+
+-- ---------------------------------------------------------------- main
+
+local function sleep(s)
+	if s > 0 then nixio.nanosleep(s, 0) end
+end
+
+local OPTIC_FIELDS = {
+	"link", "voltage_mv", "bias_ma", "temperature_c", "rx_power_dbm", "tx_power_dbm",
+	"vendor_name", "vendor_sn", "vendor_pn", "date_code",
+}
+
+-- Unavailable readings ("--") are written as explicit nulls
+local function with_nulls(o)
+	local t = {}
+	for _, k in ipairs(OPTIC_FIELDS) do
+		if o[k] == nil then t[k] = json.null else t[k] = o[k] end
+	end
+	return t
+end
+
+local function poll_once(s)
+	local t0 = os.time()
+	status.checked = t0
+	local out, err = s:cmd("display optic")
+	if not out then return nil, err end
+	local o = parse.optic(out)
+	if not o then
+		set_state("error", "unexpected display optic output")
+	else
+		status.optic = with_nulls(o)
+		status.updated = t0
+		hist:push({ t0, o.rx_power_dbm, o.tx_power_dbm, o.temperature_c, o.bias_ma, o.voltage_mv })
+		hist:trim(t0)
+		for _, ev in ipairs(alarms:update(o)) do
+			log(ev.prio, ev.msg)
+		end
+		status.alarms = alarms:state()
+		set_state("ok")
+		write_history()
+	end
+	sleep(math.max(1, t0 + cfg.interval - os.time()))
+	return true
+end
+
+local function main()
+	write_status()
+	local backoff = BACKOFF_MIN
+	local auth_failed = false
+	while true do
+		status.checked = os.time()
+		local s, kind, err = login()
+		if not s then
+			if kind == "auth" then
+				if not auth_failed then
+					log("err", "Login to ONT failed; retrying in " .. AUTH_RETRY .. " s")
+					auth_failed = true
+				end
+				status.connected_since = json.null
+				set_state("login_failed", "login failed")
+				sleep(AUTH_RETRY)
+			else
+				status.connected_since = json.null
+				set_state("error", err)
+				sleep(backoff)
+				backoff = math.min(backoff * 2, BACKOFF_MAX)
+			end
+		else
+			auth_failed = false
+			backoff = BACKOFF_MIN
+			local dev, derr = query_device(s)
+			if dev then
+				status.device = dev
+				status.connected_since = os.time()
+				log("notice", string.format("Connected to ONT %s (SN %s, %s)", cfg.host,
+					tostring(dev.sn or "?"), tostring(dev.access_mode or "?")))
+				while true do
+					local ok, perr = poll_once(s)
+					if not ok then
+						derr = perr
+						break
+					end
+				end
+			end
+			log("warning", "Connection to ONT lost: " .. tostring(derr))
+			s:close()
+			status.connected_since = json.null
+			set_state("error", derr)
+			sleep(backoff)
+			backoff = math.min(backoff * 2, BACKOFF_MAX)
+		end
+	end
+end
+
+main()

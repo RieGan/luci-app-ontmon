@@ -1,0 +1,36 @@
+#!/bin/sh
+# Package helper: (un)register the collectd exec input in luci_statistics.
+
+case "$1" in
+register)
+	[ -f /etc/config/luci_statistics ] || exit 0
+	if ! uci -q get luci_statistics.ontmon_exec >/dev/null; then
+		uci set luci_statistics.ontmon_exec=collectd_exec_input
+		uci set luci_statistics.ontmon_exec.cmdline=/usr/libexec/ontmon/collectd-exec
+		uci set luci_statistics.ontmon_exec.cmduser=nobody
+		uci set luci_statistics.ontmon_exec.cmdgroup=nogroup
+	fi
+	uci -q get luci_statistics.collectd_exec >/dev/null ||
+		uci set luci_statistics.collectd_exec=statistics
+	uci set luci_statistics.collectd_exec.enable=1
+	uci commit luci_statistics
+	;;
+unregister)
+	[ -f /etc/config/luci_statistics ] || exit 0
+	uci -q delete luci_statistics.ontmon_exec
+	if ! uci show luci_statistics | grep -q '=collectd_exec_input$'; then
+		uci -q set luci_statistics.collectd_exec.enable=0
+	fi
+	uci commit luci_statistics
+	;;
+restart-stats)
+	[ -x /etc/init.d/luci_statistics ] &&
+		/etc/init.d/luci_statistics enabled &&
+		/etc/init.d/luci_statistics restart
+	;;
+*)
+	echo "usage: $0 register|unregister|restart-stats" >&2
+	exit 1
+	;;
+esac
+exit 0

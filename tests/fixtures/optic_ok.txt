@@ -1,0 +1,17 @@
+display optic
+LinkStatus  : ok  
+Voltage      : 3307 (mV)
+Bias         : 11 (mA)
+Temperature  : 62 (C)
+RxPower      : -21.37 (dBm)
+TxPower      :  2.29 (dBm)
+RfRxPower    : -- (dBm)
+RfOutputPower: -- (dBmV)
+VendorName   : HUAWEI          
+VendorSN     : 0000U0000000T   
+VendorRev    : 
+VendorPN     : HW-BOB-0007     
+DateCode     : 161031
+
+success!
+WAP>

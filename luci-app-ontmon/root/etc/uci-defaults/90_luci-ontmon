@@ -1,0 +1,5 @@
+#!/bin/sh
+# The file holds the ONT password
+chmod 0600 /etc/config/ontmon
+/usr/libexec/ontmon/pkg-hook register
+exit 0

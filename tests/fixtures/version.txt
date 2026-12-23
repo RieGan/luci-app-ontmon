@@ -1,0 +1,6 @@
+display version
+hardware version          = A65.A
+main software version     = V3R017C10S150
+
+success!
+WAP>
