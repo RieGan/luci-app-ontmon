@@ -23,13 +23,25 @@ CLI (`WAP>` prompt).
 
 - Tested: Huawei HG8310M, firmware V3R017C10S150, GPON.
 - Other Huawei ONTs with the same `WAP>` CLI and `display optic` command should work.
-- OpenWrt 24.10 (opkg). The package is architecture-independent (`all`).
+- OpenWrt 24.10 (`.ipk`, opkg) and 25.12 or newer (`.apk`, apk). The package works on
+  every architecture.
 
 ## Install
 
-Download `luci-app-ontmon_*_all.ipk` from the
+Download the file for your OpenWrt version from the
 [releases page](https://github.com/RieGan/luci-app-ontmon/releases), copy it to
-the router and install:
+the router and install it.
+
+OpenWrt 25.12 or newer:
+
+```sh
+scp -O luci-app-ontmon-*.apk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'apk update && apk add --allow-untrusted /tmp/luci-app-ontmon-*.apk'
+```
+
+`--allow-untrusted` is needed because the package is not signed by OpenWrt.
+
+OpenWrt 24.10:
 
 ```sh
 scp -O luci-app-ontmon_*_all.ipk root@192.168.1.1:/tmp/
@@ -103,7 +115,7 @@ After editing the file by hand, run `reload_config` (Save & Apply in LuCI does t
 ```sh
 scripts/check.sh                 # unit tests, JS/Lua/Python syntax, JSON, shellcheck
 scripts/build-ipk.sh             # build dist/luci-app-ontmon_<ver>_all.ipk without the SDK
-scripts/deploy.sh [--reinstall] [root@192.168.1.1]   # build, copy and opkg install
+scripts/deploy.sh [--reinstall] [root@192.168.1.1]   # build, copy and opkg install (24.10)
 ```
 
 `check.sh` needs `lua5.1`, `node`, `python3`, `jq` and `shellcheck` (or podman).
@@ -130,7 +142,8 @@ ssh root@192.168.1.1 'uci set ontmon.main.host=127.0.0.1; uci set ontmon.main.po
 
 1. Bump `PKG_VERSION` (and reset `PKG_RELEASE`) in `luci-app-ontmon/Makefile`.
 2. Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
-3. CI builds the package with the OpenWrt SDK and attaches the `.ipk` to the GitHub release.
+3. CI builds the package with the OpenWrt SDK and attaches the `.ipk`
+   and the `.apk` to the GitHub release.
 
 ## License
 
