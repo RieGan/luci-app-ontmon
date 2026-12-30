@@ -14,7 +14,7 @@ PKG_MAINTAINER:=RieGan <riegan@riegan.dev>
 
 LUCI_TITLE:=LuCI ONT optical monitor (Huawei telnet CLI)
 LUCI_DESCRIPTION:=Monitors RX/TX optical power, temperature, voltage and bias of a Huawei ONT over a persistent telnet session, with syslog alerts and collectd graphs.
-LUCI_DEPENDS:=+luci-base +lua +luci-lib-nixio +luci-lib-jsonc +jsonfilter +luci-app-statistics +collectd-mod-exec
+LUCI_DEPENDS:=+luci-base +ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-socket +jsonfilter +luci-app-statistics +collectd-mod-exec
 LUCI_PKGARCH:=all
 LUCI_URL:=https://github.com/RieGan/luci-app-ontmon
 LUCI_MAINTAINER:=$(PKG_MAINTAINER)

@@ -42,7 +42,7 @@ start_service() {
 	chown nobody:nogroup "$CONF"
 
 	procd_open_instance
-	procd_set_param command /usr/bin/lua /usr/sbin/ontmon -c "$CONF"
+	procd_set_param command /usr/bin/ucode /usr/sbin/ontmon -c "$CONF"
 	procd_set_param user nobody
 	procd_set_param respawn 3600 5 0
 	procd_set_param file /etc/config/ontmon

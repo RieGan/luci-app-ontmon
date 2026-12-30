@@ -6,7 +6,7 @@ CLI (`WAP>` prompt).
 
 ## Features
 
-- A small Lua daemon keeps **one persistent telnet session** to the ONT and runs
+- A small ucode daemon keeps **one persistent telnet session** to the ONT and runs
   `display optic` every poll interval. No re-login per reading.
 - **Status → ONT Optics → Overview**: service and connection state, live readings
   colour-coded against reference ranges, device information (serial number,
@@ -113,12 +113,13 @@ After editing the file by hand, run `reload_config` (Save & Apply in LuCI does t
 ## Development
 
 ```sh
-scripts/check.sh                 # unit tests, JS/Lua/Python syntax, JSON, shellcheck
+scripts/check.sh                 # unit tests, JS/ucode/Python syntax, JSON, shellcheck
 scripts/build-ipk.sh             # build dist/luci-app-ontmon_<ver>_all.ipk without the SDK
 scripts/deploy.sh [--reinstall] [root@192.168.1.1]   # build, copy and opkg install (24.10)
 ```
 
-`check.sh` needs `lua5.1`, `node`, `python3`, `jq` and `shellcheck` (or podman).
+`check.sh` needs `node`, `python3`, `jq`, plus `ucode` and `shellcheck` (or podman;
+docker also works for `ucode`).
 
 ### Fake ONT
 

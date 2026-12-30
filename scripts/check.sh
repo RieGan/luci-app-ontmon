@@ -5,8 +5,28 @@ set -eu
 cd "$(dirname "$0")/.."
 PKG=luci-app-ontmon
 
-echo "== lua unit tests"
-lua5.1 tests/run.lua
+# 24.10 has the stricter ucode parser of the supported releases
+UCODE_IMAGE=docker.io/openwrt/rootfs:x86_64-24.10.8
+if command -v ucode >/dev/null 2>&1; then
+	UCODE=ucode
+elif command -v podman >/dev/null 2>&1; then
+	UCODE="podman run --rm -v $PWD:$PWD:Z -w $PWD $UCODE_IMAGE ucode"
+elif command -v docker >/dev/null 2>&1; then
+	UCODE="docker run --rm -v $PWD:$PWD:Z -w $PWD $UCODE_IMAGE ucode"
+else
+	echo "ucode not found (install it, podman or docker)" >&2
+	exit 1
+fi
+# Must be absolute: ucode resolves relative paths against the importing file
+UCODE_LIB=$PWD/$PKG/root/usr/share/ucode
+
+echo "== ucode unit tests"
+$UCODE -L "$UCODE_LIB" tests/run.uc
+
+echo "== ucode syntax (daemon)"
+# log and socket are not in the image, so leave them unresolved
+$UCODE -cdynlink=log,dynlink=socket -L "$UCODE_LIB" \
+	-o /dev/null "$PKG/root/usr/sbin/ontmon"
 
 echo "== js syntax"
 # LuCI views use a top-level `return`, so wrap each file in a function body.
@@ -15,11 +35,6 @@ for (const f of process.argv.slice(1)) {
 	try { new Function(require("fs").readFileSync(f, "utf8")); }
 	catch (e) { console.error(f + ": " + e.message); process.exitCode = 1; }
 }'
-
-echo "== lua syntax (daemon)"
-luac5.1 -p "$PKG/root/usr/sbin/ontmon" "$PKG"/root/usr/lib/lua/ontmon/*.lua 2>/dev/null ||
-	lua5.1 -e 'for _, f in ipairs(arg) do assert(loadfile(f)) end' \
-		"$PKG/root/usr/sbin/ontmon" "$PKG"/root/usr/lib/lua/ontmon/*.lua
 
 echo "== python"
 python3 -m py_compile tests/fake_ont.py
